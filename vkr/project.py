@@ -97,6 +97,11 @@ def normalize_degree(s: str, issues: Issues, src: Src) -> str:
     return s.strip()
 
 
+# vkr — выпускная работа: титул «Допустить к защите» и задание с приказом;
+# practice — отчёт по практике: титул отчёта и индивидуальное задание с программой практики
+TEMPLATES = ("vkr", "practice")
+
+
 def load_project(config_path: str | Path, parse_md: bool = True) -> Project:
     config_path = Path(config_path).resolve()
     root = config_path.parent
@@ -132,8 +137,15 @@ def _src(pr, *path):
 def _check_cfg(pr: Project):
     c = pr.cfg
     req = [("year",), ("topic",), ("student", "name"), ("student", "group"), ("supervisor", "name"),
-           ("supervisor", "degree"), ("supervisor", "title"), ("annotation", "ru"), ("annotation", "en"),
+           ("supervisor", "title"), ("annotation", "ru"), ("annotation", "en"),
            ("content", "intro"), ("content", "chapters"), ("content", "conclusion")]
+    template = c.get("template", "vkr")
+    if template not in TEMPLATES:
+        pr.issues.err("CFG", f"неизвестный template «{template}»", _src(pr, "template"), "допустимо: " + ", ".join(TEMPLATES))
+    if template == "practice":
+        req += [("practice", k) for k in ("kind", "task_title", "direction_code", "direction_name", "course",
+                                          "study_form", "start", "end", "program", "works_title", "works",
+                                          "reports_title", "reports")]
     for path in req:
         v = c
         for k in path:

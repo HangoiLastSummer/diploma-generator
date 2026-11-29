@@ -212,6 +212,11 @@ def row_flags(row, header=False, cant_split=True):
         trPr.append(_el("w:tblHeader"))
 
 
+def set_page_margins(section):
+    section.left_margin, section.right_margin = Mm(30), Mm(10)
+    section.top_margin, section.bottom_margin = Mm(20), Mm(20)
+
+
 def cell_margins(table, top=0, bottom=0, left=0.19, right=0.19):
     tblPr = table._tbl.tblPr
     m = _el("w:tblCellMar")
@@ -243,6 +248,8 @@ class Builder:
         self.table_meta = {}
         self.hid_intro = self.hid_ch1 = self.hid_concl = self.hid_abbr = self.hid_bib = None
         self.hid_concl_end = self.hid_app1 = None
+        self.city_anchor = None    # строка с городом внизу титула, её подгоняет к нижнему полю цикл вёрстки
+        self.city_lines_below = 0  # сколько строк титула идёт под строкой с городом
         self.hid_ug = None         # (hid метки приложения-руководства, hid следующего приложения | None)
 
     # ---------------------------------------------------------- стили и документ
@@ -314,8 +321,7 @@ class Builder:
         # параметры страницы
         sec = d.sections[0]
         sec.page_width, sec.page_height = Mm(210), Mm(297)
-        sec.left_margin, sec.right_margin = Mm(30), Mm(10)
-        sec.top_margin, sec.bottom_margin = Mm(20), Mm(20)
+        set_page_margins(sec)
         sec.footer_distance = Mm(7)
         sec.header_distance = Mm(10)
 
@@ -742,7 +748,7 @@ class Builder:
         left = 10.7
         self.para("VKR Small", "Допустить к защите", left=left)
         self.para("VKR Small", f"{head.get('position', '')},", left=left)
-        self.para("VKR Small", f"{head.get('degree', '')}, {head.get('title', '')}", left=left)
+        self.para("VKR Small", person_rank(head), left=left)
         p = self.para("VKR Small", head.get("name", ""), align=J.RIGHT)
         p.paragraph_format.right_indent = Cm(1.1)
         self.para("VKR Small", f"«____» _______________ {c['year']} г.", left=left)
@@ -772,13 +778,13 @@ class Builder:
         vname = sv["name"].split()
         self._two_col([("Студент", sname[0]), (f"группы {st['group']}", " ".join(sname[1:]))], after=24, indent=17)
         self._two_col([("Научный руководитель,", vname[0]),
-                       (f"{sv['degree']}, {sv['title']}", " ".join(vname[1:]))], indent=17)
+                       (person_rank(sv), " ".join(vname[1:]))], indent=17)
         # «Тирасполь, ГГГГ» — обычный абзац текста внизу листа. Отступ сверху подбирает цикл вёрстки
         # (hints["city_before"]), чтобы строка встала у нижнего поля с запасом ~1,5 см.
         sec = self.doc.sections[0]
         sec.footer.is_linked_to_previous = False
-        self.para("VKR Small", f"{c['city']}, {c['year']}", align=J.CENTER,
-                  before=self.hints.get("city_before", 120))
+        self.city_anchor = f"{c['city']}, {c['year']}"
+        self.para("VKR Small", self.city_anchor, align=J.CENTER, before=self.hints.get("city_before", 120))
 
     def _two_col(self, rows, after=0, style="VKR Small", indent=0):
         t = self.doc.add_table(rows=len(rows), cols=2)
@@ -789,7 +795,7 @@ class Builder:
         for k, (a, b) in enumerate(rows):
             for c, txt in enumerate((a, b)):
                 p = t.rows[k].cells[c].paragraphs[0]
-                p.style = self.doc.styles["VKR Small"]
+                p.style = self.doc.styles[style]
                 p.add_run(txt)
         if after:
             self.para("VKR Spacer", after=0).paragraph_format.space_after = Pt(after - 12 if after > 12 else 0)
@@ -808,7 +814,7 @@ class Builder:
         left = 11.0
         self.para("VKR Small", "Утверждаю", left=left)
         self.para("VKR Small", f"{head.get('position', '')},", left=left)
-        self.para("VKR Small", f"{head.get('degree', '')}, {head.get('title', '')}", left=left)
+        self.para("VKR Small", person_rank(head), left=left)
         self.para("VKR Small", head.get("name", ""), align=J.RIGHT)
         self.para("VKR Small", f"«____» __________ {c['year']} г.", left=left, after=18)
         self.para("VKR Plain", "ЗАДАНИЕ", align=J.CENTER, bold=True, ls=1.5)
@@ -843,7 +849,7 @@ class Builder:
                                                 f"«____» ________ {c['year']} г."), before=6, ind=0)
         sv = c["supervisor"]
         # подписи в одну колонку: линии и ФИО начинаются от одной табуляции (как у Гончарука)
-        lab_sv = f"Научный руководитель, {sv['degree']}, {sv['title']}"
+        lab_sv = f"Научный руководитель, {person_rank(sv)}"
         lab_st = "Задание принял к исполнению"
         tab_mm = min(max(text_width_mm(lab_sv, 14), text_width_mm(lab_st, 14)) + 2, TEXT_W_MM - 60)
         from docx.enum.text import WD_TAB_ALIGNMENT
@@ -851,6 +857,96 @@ class Builder:
             p = self.para(ind=0, align=J.LEFT)
             p.paragraph_format.tab_stops.add_tab_stop(Mm(tab_mm), WD_TAB_ALIGNMENT.LEFT)
             p.add_run(f"{lab_text}\t___________/{short_name(who)}/")
+
+    def practice_title_page(self):
+        c = self.cfg
+        pc = c["practice"]
+        st, sv = c["student"], c["supervisor"]
+        org_sv = pc.get("supervisor") or {}
+        for ln in c["organization"]:
+            self.para("VKR Plain", ln, align=J.CENTER)
+        self.para("VKR Plain", "ОТЧЕТ ПО ПРАКТИКЕ", align=J.CENTER, bold=True, size=18, before=48, after=12)
+        for ln in pc["kind"]:
+            self.para("VKR Plain", ln, align=J.CENTER, after=6)
+        self.para("VKR Plain", f"Направление {pc['direction_code']} {pc['direction_name']}", before=18, after=6)
+        self.para("VKR Plain", f"профиль {c['profile_name']}", after=6)
+        self.para("VKR Plain", f"Студента {pc['course']} курса {st['group']} группа", after=6)
+        self.para("VKR Plain", f"форма обучения {pc['study_form']}", after=6)
+        self.para("VKR Plain", st["name"], bold=True, after=6)
+        self._underlined_value(self.para("VKR Plain", after=18), "Место прохождения практики", pc.get("place"))
+        self.para("VKR Plain", "Сроки прохождения практики", after=6)
+        self.para("VKR Plain", self._practice_period(), align=J.CENTER, after=24)
+        self.para("VKR Plain", "Руководители практики:", after=6)
+        self.para("VKR Plain", "от профильной организации", after=6)
+        self._two_col([(org_sv.get("position") or "_" * 20, short_name(org_sv["name"]) if org_sv.get("name") else "_" * 20)],
+                      after=24, style="VKR Plain")
+        self.para("VKR Plain", "от университета:", after=6)
+        self._two_col([(person_rank(sv), short_name(sv["name"]))], style="VKR Plain")
+        self.doc.sections[0].footer.is_linked_to_previous = False
+        self.city_anchor = c["city"]
+        self.city_lines_below = 1
+        self.para("VKR Plain", c["city"], align=J.CENTER, before=self.hints.get("city_before", 120))
+        self.para("VKR Plain", f"{c['year']} г.", align=J.CENTER)
+
+    def practice_task_page(self):
+        c = self.cfg
+        pc = c["practice"]
+        tsec = self.doc.add_section(WD_SECTION.NEW_PAGE)
+        tsec.footer.is_linked_to_previous = False
+        # поля как в бланке кафедры: иначе задание не помещается на один лист
+        tsec.top_margin = tsec.bottom_margin = tsec.right_margin = Mm(10)
+        tsec.left_margin = Mm(20)
+        for ln in c["organization"]:
+            self.para("VKR Small", ln, align=J.CENTER)
+        self.para("VKR Small", "Индивидуальное задание и программа практики", align=J.CENTER, before=12)
+        self.para("VKR Small", pc["task_title"], align=J.CENTER, bold=True, after=6)
+        name = self.para("VKR Small", align=J.CENTER)
+        name.add_run(c["student"]["name"]).underline = True
+        self.para("VKR Small", "(Ф.И.О. обучающегося)", align=J.CENTER, size=10, after=6)
+        self._bold_label("Направление:", f"{pc['direction_code']} «{pc['direction_name'].upper()}»")
+        self._bold_label("Профиль:", c["profile_name"])
+        self._underlined_value(self.para("VKR Small", after=6),
+                               "Наименование предприятия (организации) места прохождения практики:", pc.get("place"),
+                               bold_label=True)
+        self._bold_label("Сроки прохождения практики:", self._practice_period(), after=6)
+        self.para("VKR Small", "Программа практики:", align=J.CENTER, after=6)
+        t = self.doc.add_table(rows=len(pc["program"]) + 1, cols=3)
+        tbl_layout(t, [12, 123, 45])
+        tbl_borders(t)
+        cell_margins(t)
+        rows = [("№ п/п", "Разделы (этапы) практики", "Формы текущего контроля")]
+        rows += [(str(k), stage, control) for k, (stage, control) in enumerate(pc["program"], 1)]
+        for r, row in enumerate(rows):
+            row_flags(t.rows[r], header=r == 0)
+            for col, text in enumerate(row):
+                p = t.rows[r].cells[col].paragraphs[0]
+                p.style = self.doc.styles["VKR TableText"]
+                p.paragraph_format.alignment = J.CENTER if r == 0 or col == 0 else J.LEFT
+                p.add_run(text)
+        self.para("VKR Small", pc["works_title"], bold=True, align=J.JUSTIFY, ind=1.25, before=6)
+        for work in pc["works"]:
+            self.para("VKR Small", f"– {work}", align=J.JUSTIFY, ind=1.25)
+        self.para("VKR Small", pc["reports_title"], bold=True, align=J.JUSTIFY, ind=1.25, before=6)
+        for k, report in enumerate(pc["reports"], 1):
+            self.para("VKR Small", f"{k}. {report}", align=J.JUSTIFY, ind=1.25)
+
+    def _practice_period(self):
+        pc = self.cfg["practice"]
+        return f"с {ru_quoted_date(pc['start'])} по {ru_quoted_date(pc['end'])}"
+
+    def _bold_label(self, label, value, after=0):
+        p = self.para("VKR Small", after=after)
+        p.add_run(label + " ").bold = True
+        p.add_run(value)
+        return p
+
+    def _underlined_value(self, p, label, value, bold_label=False):
+        p.add_run(label + " ").bold = bold_label
+        if value:
+            # «г. Тирасполь» не разрывается переносом строки
+            p.add_run(re.sub(r"\b(г|ул|д)\. ", "\\1.\u00a0", value)).underline = True
+        else:
+            p.add_run("_" * 40)
 
     def annotation_page(self):
         c = self.cfg
@@ -910,11 +1006,16 @@ class Builder:
         self._setup()
         c = self.cfg
         pr = self.pr
-        self.title_page()
-        self.task_page()
+        if c.get("template") == "practice":
+            self.practice_title_page()
+            self.practice_task_page()
+        else:
+            self.title_page()
+            self.task_page()
         # секция 2: нумерация видна
         new = self.doc.add_section(WD_SECTION.NEW_PAGE)
         new.footer.is_linked_to_previous = False
+        set_page_margins(new)
         fp = new.footer.paragraphs[0]
         fp.style = self.doc.styles["VKR Small"]
         fp.alignment = J.RIGHT
@@ -1085,6 +1186,18 @@ def text_width_mm(text: str, size_pt: float) -> float:
     except Exception:
         pass
     return len(text) * size_pt * 0.45 * 25.4 / 72
+
+
+def person_rank(person: dict) -> str:
+    """Учёная степень и звание через запятую, без пустых: 'канд. техн. наук, доцент' или 'доцент'."""
+    return ", ".join(x for x in (person.get("degree"), person.get("title")) if x)
+
+
+def ru_quoted_date(d) -> str:
+    """2026-11-09 -> '«09» ноября 2026 г.', как в бланках практики."""
+    if isinstance(d, str):
+        d = dt.date.fromisoformat(d)
+    return f"«{d.day:02d}» {MONTHS[d.month - 1]} {d.year} г."
 
 
 def short_name(full: str) -> str:

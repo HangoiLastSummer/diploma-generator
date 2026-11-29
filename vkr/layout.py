@@ -217,17 +217,25 @@ def compute_hints(an: Analysis, hints: dict, final: bool):
                 break
             start = cpno + 1
 
-    # «Тирасполь, ГГГГ» на титуле: подгоняем отступ, чтобы строка стояла у нижнего поля (верх строки ≈ 745 pt)
-    city = f"{an.b.cfg.get('city', '')}, {an.b.cfg.get('year', '')}"
-    target = 745.0
+    # «Тирасполь, ГГГГ» на титуле: подгоняем отступ, чтобы последняя строка стояла у нижнего поля (верх ≈ 745 pt)
+    city = an.b.city_anchor
+    target = 745.0 - 14 * an.b.city_lines_below
     cur = new.get("city_before", 120)
-    hits = an.doc[0].search_for(city) if an.npages else []
-    if hits:
-        delta = target - hits[0].y0
+
+    def city_line_top(pno):
+        # отдельная строка по центру: город бывает и в тексте титула («г. Тирасполь» в месте практики)
+        if pno >= an.npages:
+            return None
+        return next((line[1] for line in an.lines(pno)
+                     if line[4].strip() == city and abs((line[0] + line[2]) / 2 - (LEFT + RIGHT) / 2) < 20), None)
+
+    city_top = city_line_top(0)
+    if city_top is not None:
+        delta = target - city_top
         if abs(delta) > 2:
             new["city_before"] = max(0, round(cur + delta))
             changed_struct = True
-    elif an.npages > 1 and an.doc[1].search_for(city):
+    elif city_line_top(1) is not None:
         new["city_before"] = max(0, cur - 60)          # уехала на второй лист — поднимаем
         changed_struct = True
 
@@ -419,7 +427,7 @@ def layout_loop(pr, nb, issues, mc, out_path: Path, want_pdf=True, log=print):
             + (" — правки" if changed else "") + (" — номера страниц" if pages_changed and not changed else ""))
         last = (b, an, pdf, docx)
         if os.environ.get("VKR_DEBUG"):
-            for k in ("table_splits", "break_before", "condense", "ug_pages"):
+            for k in ("table_splits", "break_before", "condense", "ug_pages", "city_before"):
                 if new.get(k) != hints.get(k):
                     log(f"    {k}: {hints.get(k)} -> {new.get(k)}")
         if not changed and not pages_changed:

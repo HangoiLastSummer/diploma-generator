@@ -21,6 +21,20 @@ def test_example_builds(tmp_path):
     assert out.exists()
 
 
+
+def test_practice_template_builds(tmp_path):
+    shutil.copytree(ROOT / "example", tmp_path / "p")
+    cfg = tmp_path / "p" / "diploma.yaml"
+    cfg.write_text("template: practice\npractice: { course: 5, start: 2026-11-09, end: 2026-12-05 }\n"
+                   + cfg.read_text(encoding="utf-8"), encoding="utf-8")
+    out = tmp_path / "x.docx"
+    pr, issues, _ = build(cfg, out, layout=False)
+    assert not issues.errors, [str(i) for i in issues.errors]
+    from docx import Document
+    text = "\n".join(p.text for p in Document(out).paragraphs[:60])
+    assert "ОТЧЕТ ПО ПРАКТИКЕ" in text and "Индивидуальное задание и программа практики" in text
+    assert "ВЫПУСКНАЯ КВАЛИФИКАЦИОННАЯ РАБОТА" not in text
+
 def test_section_must_end_with_text(tmp_path):
     shutil.copytree(ROOT / "example", tmp_path / "p")
     f = tmp_path / "p" / "chapters" / "1-analysis.md"
