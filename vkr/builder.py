@@ -217,6 +217,44 @@ def set_page_margins(section):
     section.top_margin, section.bottom_margin = Mm(20), Mm(20)
 
 
+
+_HEADER_FONT = None
+
+
+def _word_width_mm(word):
+    """Ширина слова шапки таблицы (TNR 12 pt) в мм; метрики Liberation Serif совпадают с Times New Roman."""
+    global _HEADER_FONT
+    if _HEADER_FONT is None:
+        from PIL import ImageFont
+        _HEADER_FONT = ImageFont.truetype("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", 120)
+    return _HEADER_FONT.getlength(word) / 10 * 25.4 / 72
+
+
+def _fit_header_words(widths, header):
+    """В шапке таблицы переносы запрещены (М 3.2): столбец не уже самого длинного слова своей шапки."""
+    cell_padding_mm = 0.19 * 10 * 2 + 0.6
+    minimums = []
+    for c in range(len(widths)):
+        words = [w for row in header if c < len(row) and not is_marker(row[c]) for w in plain(row[c]).split()]
+        minimums.append(max((_word_width_mm(w) for w in words), default=0) + cell_padding_mm)
+    fixed = [False] * len(widths)
+    for _ in range(len(widths)):
+        short = [c for c in range(len(widths)) if not fixed[c] and widths[c] < minimums[c]]
+        if not short:
+            break
+        for c in short:
+            widths[c] = minimums[c]
+            fixed[c] = True
+        free = TEXT_W_MM - sum(widths[c] for c in range(len(widths)) if fixed[c])
+        flexible = [c for c in range(len(widths)) if not fixed[c]]
+        flexible_total = sum(widths[c] for c in flexible)
+        if not flexible or free <= 0:
+            break
+        for c in flexible:
+            widths[c] = widths[c] * free / flexible_total
+    return widths
+
+
 def cell_margins(table, top=0, bottom=0, left=0.19, right=0.19):
     tblPr = table._tbl.tblPr
     m = _el("w:tblCellMar")
@@ -236,6 +274,7 @@ class Builder:
         self.math = math_cache
         self.hints = hints or {}
         self.outline = []          # [(hid, text)] в порядке появления — для сопоставления с PDF
+        self.fig_defer_max = {}    # рисунок -> сколько абзацев за ним можно поставить перед ним
         self.paras = []            # [(pid, text)] абзацы основного текста — для правки последних строк
         self.tables = []           # [(tkey, caption_text, nrows)] таблицы
         self.figures = []          # [(caption_text)]
@@ -501,7 +540,7 @@ class Builder:
 
     def render_blocks(self, blocks, ctx="body"):
         prev = None
-        for b in blocks:
+        for b in self._place_figures_after_text(blocks):
             if isinstance(b, Heading):
                 self.render_heading(b, ctx)
             elif isinstance(b, Paragraph):
@@ -519,6 +558,49 @@ class Builder:
             elif isinstance(b, Where):
                 self.render_where(b)
             prev = b
+
+    def _place_figures_after_text(self, blocks):
+        """Рисунок, уехавший на верх страницы, ставим после нескольких следующих блоков текста (подсказка fig_defer, E7).
+
+        Блок текста — абзац, список или абзац с формулой и пояснением «где»; вводная фраза с двоеточием
+        не отрывается от своего списка. После рисунка остаётся хотя бы один блок: пункт заканчивается текстом (E8).
+        """
+        out = []
+        figures_seen = 0
+        i = 0
+        while i < len(blocks):
+            b = blocks[i]
+            if not isinstance(b, Figure):
+                out.append(b)
+                i += 1
+                continue
+            figures_seen += 1
+            fid = f"f{len(self.figures) + figures_seen}"
+            unit_ends = self._text_units_after(blocks, i + 1)
+            self.fig_defer_max[fid] = max(0, len(unit_ends) - 1)
+            skip = min(self.hints.get("fig_defer", {}).get(fid, 0), len(unit_ends) - 1)
+            if skip <= 0:
+                out.append(b)
+                i += 1
+                continue
+            out.extend(blocks[i + 1:unit_ends[skip - 1]])
+            out.append(b)
+            i = unit_ends[skip - 1]
+        return out
+
+    @staticmethod
+    def _text_units_after(blocks, j):
+        ends = []
+        while j < len(blocks) and isinstance(blocks[j], (Paragraph, ListBlock)):
+            first = blocks[j]
+            j += 1
+            while j < len(blocks) and isinstance(blocks[j], (Formula, Where)):
+                j += 1
+            if (isinstance(first, Paragraph) and plain(first.inlines).rstrip().endswith(":")
+                    and j < len(blocks) and isinstance(blocks[j], ListBlock)):
+                j += 1
+            ends.append(j)
+        return ends
 
     def render_heading(self, b: Heading, ctx):
         title = plain_resolved(b.inlines, self)
@@ -575,7 +657,7 @@ class Builder:
     def render_figure(self, b: Figure):
         path = self.pr.path(b.path)
         self.spacer()
-        p = self.para("VKR Plain", align=J.CENTER, keep=True)
+        p = self.para("VKR Plain", align=J.CENTER, keep=True, ls=1.5)   # как у Гончарука: зазор до подписи
         try:
             from PIL import Image
             w, h = Image.open(path).size
@@ -606,7 +688,8 @@ class Builder:
             avg = sum(len(plain(cell)) for cell in cells) / max(1, len(cells))
             weights.append(max(math.sqrt(max(avg, 1)) * 3, longest_word * 0.9, 4))
         total = sum(weights)
-        return [TEXT_W_MM * w / total for w in weights]
+        widths = [TEXT_W_MM * w / total for w in weights]
+        return _fit_header_words(widths, b.header)
 
     def render_table(self, b: Table):
         self._tid += 1

@@ -29,7 +29,7 @@ def _dashes(s: str) -> str:
 
 def _spaces(s: str) -> str:
     s = re.sub(r"[ \t]{2,}", " ", s)
-    s = re.sub(r" +([,.;:!?)»])", r"\1", s)
+    s = re.sub(r" +([,;:!?)»]|\.(?![A-Za-z0-9]))", r"\1", s)   # пробел перед «.NET» не трогаем
     s = re.sub(r"([(«]) +", r"\1", s)
     s = s.replace("...", "…")
     return s

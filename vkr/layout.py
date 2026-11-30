@@ -4,7 +4,7 @@
 - номера страниц в оглавлении;
 - разрыв таблиц: «Продолжение таблицы N» + повтор шапки (F4);
 - подраздел у низа страницы с 1–2 строками текста → перенос на новую страницу (B7);
-- последняя строка абзаца из одного слова → уплотнение до 0,3 pt (C3);
+- последняя строка абзаца короче трёх слов → уплотнение до 0,3 pt (C3);
 - предупреждения: рисунок в начале страницы (E7), большое пустое место (C10), объём (J3).
 """
 from __future__ import annotations
@@ -249,7 +249,7 @@ def compute_hints(an: Analysis, hints: dict, final: bool):
     if changed_struct and not final:
         return new, warnings, True
 
-    # ---- рисунок уехал на следующую страницу и оставил дыру: пробуем чуть уменьшить (до 70 %) (E7/C10)
+    # ---- рисунок уехал на следующую страницу и оставил дыру: чуть уменьшаем (до 70 %) или пропускаем вперёд абзац (E7/C10)
     fs = new.setdefault("fig_scale", {})
     for pno in range(1, an.npages):
         page = an.doc[pno]
@@ -269,21 +269,39 @@ def compute_hints(an: Analysis, hints: dict, final: bool):
         if not ys:
             continue
         gap = BOTTOM - max(ys)
-        need_fixed = 13.8 + 4 + 13.8 + 2        # пустая строка, интервалы, подпись в одну строку
+        need_fixed = 13.8 + 4 + 13.8 + 2 + 9    # пустая строка, интервалы, подпись в одну строку, зазор до подписи
         h = y1 - y0
         scale = (gap - need_fixed) / h if h > 0 else 0
         cur = fs.get(fid, 1.0)
-        if 0.7 <= scale < 1.0 and cur > 0.71:
-            fs[fid] = max(0.7, round(cur * scale * 0.97, 3))
+        if scale >= 0.7 and cur > 0.71:
+            # оценка места грубая: «влезает», а рисунок всё равно уехал — ужимаем по 5 % за проход
+            fs[fid] = max(0.7, round(cur * min(scale * 0.97, 0.95), 3))
             changed_struct = True
+        else:
+            # уменьшением не спасти: ставим перед рисунком следующий абзац, рисунок уходит ниже текста (E7)
+            fd = new.setdefault("fig_defer", {})
+            if fd.get(fid, 0) < min(3, an.b.fig_defer_max.get(fid, 0)):
+                fd[fid] = fd.get(fid, 0) + 1
+                changed_struct = True
 
     # ---- подраздел у низа страницы (B7)
+    released = new.setdefault("break_released", set())
     for hid, text in an.b.outline:
         lvl = an.b.outline_level.get(hid)
-        if lvl not in (1, 2) or hid in new["break_before"]:
+        if lvl not in (1, 2):
             continue
         pno = an.pages.get(hid)
         if not pno:
+            continue
+        if hid in new["break_before"]:
+            # разрыв ставился, пока текст выше был другим; после сдвигов он мог оставить дыру — снимаем один раз
+            if pno >= 2 and hid not in released:
+                prev = an.doc[pno - 2]
+                ys = [l[3] for l in an.lines(pno - 2)] + [i["bbox"][3] for i in prev.get_image_info()] + _hlines(prev)
+                if ys and BOTTOM - max(ys) > (BOTTOM - TOP) * 0.4:
+                    new["break_before"].discard(hid)
+                    released.add(hid)
+                    changed_struct = True
             continue
         y = an.ypos.get(hid, TOP)
         below = [l for l in an.lines(pno - 1) if l[1] > y + 2 and not l[5]]
@@ -291,7 +309,7 @@ def compute_hints(an: Analysis, hints: dict, final: bool):
             new["break_before"].add(hid)
             changed_struct = True
 
-    # ---- последняя строка абзаца из одного слова (C3)
+    # ---- последняя строка абзаца короче трёх слов (C3)
     cond = new.setdefault("condense", {})
     body_from = an.pages.get(an.b.hid_intro, 1)
     body_to = an.pages.get(an.b.hid_concl_end, an.npages)
@@ -300,7 +318,7 @@ def compute_hints(an: Analysis, hints: dict, final: bool):
         ls = an.lines(pno)
         for i, l in enumerate(ls):
             words = l[4].split()
-            if len(words) != 1 or l[0] > LEFT + 3 or i == 0:
+            if len(words) > 2 or l[0] > LEFT + 3 or i == 0:
                 continue
             prev = ls[i - 1]
             if prev[2] < RIGHT - 15 or prev[0] < LEFT - 3:   # предыдущая строка не полная — это не хвост абзаца
@@ -318,7 +336,7 @@ def compute_hints(an: Analysis, hints: dict, final: bool):
                 cond[pid] = 4 if lvl == 0 else 6
                 changed_struct = True
             elif final:
-                warnings.append(("C3", f"последняя строка абзаца из одного слова: «{l[4].strip()}»", pno + 1,
+                warnings.append(("C3", f"в последней строке абзаца меньше трёх слов: «{l[4].strip()}»", pno + 1,
                                  "перефразируй предложение, чтобы в последней строке было 3–4 слова",
                                  an.b.para_src.get(pid)))
     return new, warnings, changed_struct
@@ -406,7 +424,7 @@ def _fill(an, pno):
 
 def layout_loop(pr, nb, issues, mc, out_path: Path, want_pdf=True, log=print):
     from .builder import Builder
-    max_it = int((pr.cfg.get("layout") or {}).get("max_iterations", 8)) + 6
+    max_it = int((pr.cfg.get("layout") or {}).get("max_iterations", 20)) + 6
     hints = {"pages": {}, "table_splits": {}, "table_anchor": {}, "break_before": set(), "condense": {}}
     out_path = Path(out_path)
     work = Path(tempfile.mkdtemp(prefix="vkr_"))
@@ -427,7 +445,7 @@ def layout_loop(pr, nb, issues, mc, out_path: Path, want_pdf=True, log=print):
             + (" — правки" if changed else "") + (" — номера страниц" if pages_changed and not changed else ""))
         last = (b, an, pdf, docx)
         if os.environ.get("VKR_DEBUG"):
-            for k in ("table_splits", "break_before", "condense", "ug_pages", "city_before"):
+            for k in ("table_splits", "break_before", "condense", "ug_pages", "city_before", "fig_defer"):
                 if new.get(k) != hints.get(k):
                     log(f"    {k}: {hints.get(k)} -> {new.get(k)}")
         if not changed and not pages_changed:

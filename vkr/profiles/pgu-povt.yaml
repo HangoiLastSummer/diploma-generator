@@ -32,7 +32,7 @@ abbrev_whitelist: [ГОСТ, ПМР, РФ, СССР, США, ЕС, ООН, СН�
 
 layout:
   enabled: true
-  max_iterations: 8
+  max_iterations: 20
 
 # Отчёт по практике (template: practice): титул и индивидуальное задание по бланкам кафедры.
 # Свои поля студента (course, start, end, place, supervisor) задаются в diploma.yaml в разделе practice.

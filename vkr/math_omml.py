@@ -65,4 +65,12 @@ class MathCache:
 
     def get(self, tex: str):
         om = self.cache.get(tex)
-        return copy.deepcopy(om) if om is not None else None
+        if om is None:
+            return None
+        om = copy.deepcopy(om)
+        # pandoc пишет в каждые скобки пустой разделитель <m:sepChr m:val=""/>,
+        # и LibreOffice из-за него рисует скобки вертикальными чертами: «min|1+lg|1+R|,3|»
+        for sep in list(om.iter(f"{{{M_NS}}}sepChr")):
+            if not sep.get(f"{{{M_NS}}}val"):
+                sep.getparent().remove(sep)
+        return om
