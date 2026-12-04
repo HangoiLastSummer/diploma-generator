@@ -1026,8 +1026,7 @@ class Builder:
     def _underlined_value(self, p, label, value, bold_label=False):
         p.add_run(label + " ").bold = bold_label
         if value:
-            # «г. Тирасполь» не разрывается переносом строки
-            p.add_run(re.sub(r"\b(г|ул|д)\. ", "\\1.\u00a0", value)).underline = True
+            p.add_run(value).underline = True
         else:
             p.add_run("_" * 40)
 

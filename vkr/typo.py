@@ -9,7 +9,8 @@ import re
 from .model import (Bold, Code, Emph, Heading, ListBlock, Math, Paragraph, Text, Url, Figure,
                     Table, Listing, Where, Cite, Ref)
 
-NBSP = " "
+# Неразрывные пробелы не ставим: нормоконтроль требует обычные пробелы.
+NBSP = " "
 
 SHORT_BODY = r"в|во|и|к|ко|с|со|о|об|у|а|не|ни|на|по|за|из|от|до|но|же|ли|бы"
 SHORT_HEAD = SHORT_BODY + r"|для|при|без|под|над|про|или|как|что|его|их|это|обо|изо"
@@ -49,7 +50,7 @@ def _nbsp(s: str, heading: bool) -> str:
 
 
 def fix_text(s: str, heading: bool = False) -> str:
-    return _nbsp(_spaces(_dashes(s)), heading)
+    return _spaces(_dashes(s))
 
 
 # ---------- кавычки через границы inline-узлов ----------
